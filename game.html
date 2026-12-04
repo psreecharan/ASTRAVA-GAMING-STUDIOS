@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ASTRAVA: Legends of the Lost World</title>
+<style>
+:root{color-scheme:dark;--gold:#f4c76b;--panel:#101827}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07111c;color:#fff;font-family:system-ui,Arial}
+#game{display:block;width:100vw;height:100dvh;touch-action:none;background:#102c36}
+.hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:10px;pointer-events:none}
+.pill{background:#08121ddd;border:1px solid #c49b4d;border-radius:14px;padding:9px 12px;font-size:13px;box-shadow:0 4px 20px #0008}
+#help{position:fixed;top:64px;left:12px;max-width:290px;font-size:12px;color:#f2e6c9;background:#08121dbb;padding:8px 10px;border-radius:10px;pointer-events:none}
+#message{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#08121df0;border:1px solid var(--gold);border-radius:18px;padding:22px;max-width:min(90vw,420px);text-align:center;display:none}
+#message h2{color:var(--gold);margin:0 0 8px}
+#message button{background:var(--gold);border:0;border-radius:10px;padding:11px 18px;font-weight:800}
+.controls{position:fixed;bottom:18px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:end;pointer-events:none}
+.pad{display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px 48px;gap:4px;pointer-events:auto}
+.ctrl,.action{border:1px solid #f4c76b99;background:#0a172acc;color:white;border-radius:14px;font-size:20px;touch-action:none;user-select:none}
+.ctrl[data-d="up"]{grid-column:2}.ctrl[data-d="left"]{grid-column:1;grid-row:2}.ctrl[data-d="down"]{grid-column:2;grid-row:2}.ctrl[data-d="right"]{grid-column:3;grid-row:2}
+.actions{display:flex;gap:10px;pointer-events:auto}.action{width:66px;height:66px;border-radius:50%;font-size:12px;font-weight:800}
+@media(hover:hover) and (pointer:fine){.controls{opacity:.45}.controls:hover{opacity:1}}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="ASTRAVA fantasy adventure game"></canvas>
+<div class="hud">
+ <div class="pill">✦ ASTRAVA <span id="health">❤ 3</span></div>
+ <div class="pill">Ancient Crystals: <b id="score">0 / 5</b></div>
+</div>
+<div id="help">Explore the Lost Forest • Collect 5 crystals • Reach the glowing portal<br>PC: WASD / Arrow keys + Space to use magic</div>
+<div class="controls">
+ <div class="pad">
+  <button class="ctrl" data-d="up">▲</button><button class="ctrl" data-d="left">◀</button>
+  <button class="ctrl" data-d="down">▼</button><button class="ctrl" data-d="right">▶</button>
+ </div>
+ <div class="actions"><button class="action" id="magic">✦<br>MAGIC</button></div>
+</div>
+<div id="message"><h2 id="msgTitle">The Lost World</h2><p id="msgText">Collect the five ancient crystals.</p><button id="again">Play again</button></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),healthEl=document.getElementById('health');
+const modal=document.getElementById('message'),titleEl=document.getElementById('msgTitle'),textEl=document.getElementById('msgText');
+let W=0,H=0,dpr=1,keys={},touch={},player,crystals,enemies,portal,camera,score,health,ended,last=0,magicCooldown=0;
+const world={w:1900,h:1300};
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+function reset(){
+ player={x:150,y:160,r:17,speed:220,inv:0};score=0;health=3;ended=false;magicCooldown=0;
+ crystals=[ [380,260],[760,180],[1080,470],[520,790],[1450,880] ].map(([x,y])=>({x,y,got:false,phase:Math.random()*6}));
+ enemies=[[620,500],[980,800],[1380,360],[1580,1050]].map(([x,y],i)=>({x,y,homeX:x,homeY:y,r:19,phase:i*2,alive:true}));
+ portal={x:1740,y:1130};camera={x:0,y:0};modal.style.display='none';updateHud();
+}
+function updateHud(){scoreEl.textContent=score+' / 5';healthEl.textContent='❤ '+health}
+function end(win){ended=true;titleEl.textContent=win?'Portal awakened!':'Adventure paused';textEl.textContent=win?'You gathered every crystal and found the Lost World portal. Your legend begins!':'Your hero needs to rest. Try the adventure again.';modal.style.display='block'}
+document.getElementById('again').onclick=reset;
+function moveVec(){let x=0,y=0;if(keys.ArrowLeft||keys.a||touch.left)x--;if(keys.ArrowRight||keys.d||touch.right)x++;if(keys.ArrowUp||keys.w||touch.up)y--;if(keys.ArrowDown||keys.s||touch.down)y++;let l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}}
+function castMagic(){if(ended||magicCooldown>0)return;magicCooldown=.55;for(const e of enemies){if(e.alive&&Math.hypot(e.x-player.x,e.y-player.y)<145)e.alive=false}}
+function worldDraw(){
+ ctx.fillStyle='#183b3b';ctx.fillRect(0,0,world.w,world.h);
+ // mossy clearings and paths
+ for(let i=0;i<42;i++){let x=(i*397+80)%world.w,y=(i*251+100)%world.h;ctx.fillStyle=i%2?'#204b42':'#285347';ctx.beginPath();ctx.ellipse(x,y,90+(i%4)*12,55+(i%3)*10,.4,0,Math.PI*2);ctx.fill()}
+ ctx.strokeStyle='#9a8a55';ctx.lineWidth=65;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(110,170);ctx.bezierCurveTo(500,100,650,650,1030,560);ctx.bezierCurveTo(1400,450,1220,1050,1740,1130);ctx.stroke();
+ // trees and ruins
+ for(let i=0;i<85;i++){let x=(i*173+47)%world.w,y=(i*293+31)%world.h;ctx.fillStyle='#102c2c';ctx.beginPath();ctx.arc(x,y,20+(i%4)*5,0,7);ctx.fill();ctx.fillStyle='#39705a';ctx.beginPath();ctx.arc(x-5,y-7,15+(i%4)*5,0,7);ctx.fill()}
+ for(let i=0;i<7;i++){let x=270+i*220,y=620+(i%2)*170;ctx.strokeStyle='#8c866a';ctx.lineWidth=9;ctx.strokeRect(x,y,62,62);ctx.fillStyle='#344b45';ctx.fillRect(x+9,y+9,44,44)}
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);camera.x=Math.max(0,Math.min(world.w-W,player.x-W/2));camera.y=Math.max(0,Math.min(world.h-H,player.y-H/2));
+ ctx.save();ctx.translate(-camera.x,-camera.y);worldDraw();
+ // portal
+ ctx.save();ctx.translate(portal.x,portal.y);ctx.shadowBlur=28;ctx.shadowColor='#70e8ff';ctx.strokeStyle='#9af3ff';ctx.lineWidth=8;ctx.beginPath();ctx.ellipse(0,0,34,52,0,0,7);ctx.stroke();ctx.fillStyle='#60d9ed33';ctx.beginPath();ctx.ellipse(0,0,27,43,0,0,7);ctx.fill();ctx.restore();
+ for(const c of crystals){if(c.got)continue;let bob=Math.sin(performance.now()/400+c.phase)*5;ctx.save();ctx.translate(c.x,c.y+bob);ctx.shadowBlur=20;ctx.shadowColor='#74eaff';ctx.fillStyle='#9cf4ff';ctx.beginPath();ctx.moveTo(0,-17);ctx.lineTo(12,0);ctx.lineTo(0,17);ctx.lineTo(-12,0);ctx.closePath();ctx.fill();ctx.restore()}
+ for(const e of enemies){if(!e.alive)continue;ctx.fillStyle='#593f68';ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,7);ctx.fill();ctx.fillStyle='#ffcf8c';ctx.fillRect(e.x-7,e.y-4,4,4);ctx.fillRect(e.x+4,e.y-4,4,4)}
+ // hero
+ ctx.save();ctx.translate(player.x,player.y);ctx.fillStyle='#e9c78a';ctx.beginPath();ctx.arc(0,0,player.r,0,7);ctx.fill();ctx.fillStyle='#315d9a';ctx.fillRect(-12,4,24,15);ctx.fillStyle='#f4d36e';ctx.beginPath();ctx.arc(0,-5,10,Math.PI,0);ctx.fill();ctx.restore();
+ ctx.restore();
+ // subtle vignette
+ const grad=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.25,W/2,H/2,Math.max(W,H)*.75);grad.addColorStop(0,'#0000');grad.addColorStop(1,'#02081288');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+}
+function update(dt){
+ if(ended)return;let v=moveVec();player.x=Math.max(25,Math.min(world.w-25,player.x+v.x*player.speed*dt));player.y=Math.max(25,Math.min(world.h-25,player.y+v.y*player.speed*dt));player.inv=Math.max(0,player.inv-dt);magicCooldown=Math.max(0,magicCooldown-dt);
+ for(const e of enemies){if(!e.alive)continue;e.phase+=dt;let dx=player.x-e.x,dy=player.y-e.y,d=Math.hypot(dx,dy);if(d<230&&d>1){e.x+=dx/d*65*dt;e.y+=dy/d*65*dt}if(d<player.r+e.r+3&&player.inv<=0){health--;player.inv=1.3;updateHud();if(health<=0)end(false)}}
+ for(const c of crystals){if(!c.got&&Math.hypot(c.x-player.x,c.y-player.y)<32){c.got=true;score++;updateHud()}}
+ if(score===5&&Math.hypot(portal.x-player.x,portal.y-player.y)<65)end(true);
+}
+function frame(t){let dt=Math.min((t-last)/1000||0,.033);last=t;update(dt);draw();requestAnimationFrame(frame)}
+addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(e.code==='Space')castMagic()});
+addEventListener('keyup',e=>keys[e.key]=false);
+document.querySelectorAll('.ctrl').forEach(b=>{let d=b.dataset.d;b.addEventListener('pointerdown',e=>{e.preventDefault();touch[d]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>touch[d]=false))});
+document.getElementById('magic').addEventListener('pointerdown',e=>{e.preventDefault();castMagic()});
+reset();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
