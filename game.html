@@ -14,12 +14,10 @@
 #message{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#08121df0;border:1px solid var(--gold);border-radius:18px;padding:22px;max-width:min(90vw,420px);text-align:center;display:none}
 #message h2{color:var(--gold);margin:0 0 8px}
 #message button{background:var(--gold);border:0;border-radius:10px;padding:11px 18px;font-weight:800}
-.controls{position:fixed;bottom:18px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:end;pointer-events:none}
-.pad{display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px 48px;gap:4px;pointer-events:auto}
-.ctrl,.action{border:1px solid #f4c76b99;background:#0a172acc;color:white;border-radius:14px;font-size:20px;touch-action:none;user-select:none}
-.ctrl[data-d="up"]{grid-column:2}.ctrl[data-d="left"]{grid-column:1;grid-row:2}.ctrl[data-d="down"]{grid-column:2;grid-row:2}.ctrl[data-d="right"]{grid-column:3;grid-row:2}
-.actions{display:flex;gap:10px;pointer-events:auto}.action{width:66px;height:66px;border-radius:50%;font-size:12px;font-weight:800}
-@media(hover:hover) and (pointer:fine){.controls{opacity:.45}.controls:hover{opacity:1}}
+#touchHint{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);padding:8px 12px;border-radius:12px;background:#08121dbb;color:#f2e6c9;font-size:12px;text-align:center;pointer-events:none}
+#hand{position:fixed;display:none;z-index:3;pointer-events:none;font-size:30px;filter:drop-shadow(0 0 10px #7beaff)}
+#magicFlash{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at var(--flash-x,50%) var(--flash-y,50%),#9cf4ff66,transparent 35%)}
+@media(hover:hover) and (pointer:fine){#touchHint{display:none}}
 </style>
 </head>
 <body>
@@ -27,15 +25,11 @@
 <div class="hud">
  <div class="pill">✦ ASTRAVA <span id="health">❤ 3</span></div>
  <div class="pill">Ancient Crystals: <b id="score">0 / 5</b></div>
+ <button id="musicToggle" class="pill" style="pointer-events:auto;color:#fff;font:inherit;cursor:pointer">♫ Music: OFF</button>
 </div>
-<div id="help">Explore the Lost Forest • Collect 5 crystals • Reach the glowing portal<br>PC: WASD / Arrow keys + Space to use magic</div>
-<div class="controls">
- <div class="pad">
-  <button class="ctrl" data-d="up">▲</button><button class="ctrl" data-d="left">◀</button>
-  <button class="ctrl" data-d="down">▼</button><button class="ctrl" data-d="right">▶</button>
- </div>
- <div class="actions"><button class="action" id="magic">✦<br>MAGIC</button></div>
-</div>
+<div id="help">Explore the Lost Forest • Collect 5 crystals • Reach the glowing portal<br>PC: WASD / Arrow keys • Space: magic</div>
+<div id="touchHint">Touch and drag to move • Tap to cast magic ✨</div>
+<div id="hand">✋</div><div id="magicFlash"></div>
 <div id="message"><h2 id="msgTitle">The Lost World</h2><p id="msgText">Collect the five ancient crystals.</p><button id="again">Play again</button></div>
 <script>
 (()=>{
@@ -43,7 +37,51 @@ const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
 const scoreEl=document.getElementById('score'),healthEl=document.getElementById('health');
 const modal=document.getElementById('message'),titleEl=document.getElementById('msgTitle'),textEl=document.getElementById('msgText');
 let W=0,H=0,dpr=1,keys={},touch={},player,crystals,enemies,portal,camera,score,health,ended,last=0,magicCooldown=0;
+let gesture=null,handX=0,handY=0,handVisible=false,magicPulse=0;
 const world={w:1900,h:1300};
+
+// Original procedural fantasy ambience and magic sound (no external music files).
+let audioCtx=null,musicOn=false,musicTimer=null,musicStep=0,masterGain=null;
+function audioStart(){
+ if(!audioCtx){
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return;
+  audioCtx=new AC();masterGain=audioCtx.createGain();masterGain.gain.value=.20;masterGain.connect(audioCtx.destination);
+ }
+ if(audioCtx.state==='suspended')audioCtx.resume();
+}
+function tone(freq,duration,when,gain,kind='sine'){
+ if(!audioCtx||!masterGain)return;
+ const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+ o.type=kind;o.frequency.setValueAtTime(freq,when);
+ g.gain.setValueAtTime(.0001,when);g.gain.exponentialRampToValueAtTime(gain,when+.08);
+ g.gain.exponentialRampToValueAtTime(.0001,when+duration);
+ o.connect(g);g.connect(masterGain);o.start(when);o.stop(when+duration+.03);
+}
+const melody=[220,261.63,329.63,392,329.63,293.66,246.94,329.63];
+function musicTick(){
+ if(!musicOn||!audioCtx)return;
+ const now=audioCtx.currentTime, f=melody[musicStep%melody.length];
+ tone(f,2.1,now,.045,'sine');
+ if(musicStep%2===0)tone(f/2,2.8,now,.025,'triangle');
+ if(musicStep%4===0)tone(110,3.2,now,.018,'sine');
+ musicStep++;
+}
+function setMusic(on){
+ audioStart();musicOn=on;
+ const b=document.getElementById('musicToggle');
+ b.textContent=on?'♫ Music: ON':'♫ Music: OFF';
+ if(musicTimer){clearInterval(musicTimer);musicTimer=null}
+ if(on){musicTick();musicTimer=setInterval(musicTick,1900)}
+}
+function playMagicSound(){
+ audioStart();if(!audioCtx)return;
+ const now=audioCtx.currentTime;
+ tone(660,.32,now,.10,'sine');tone(990,.48,now+.07,.075,'triangle');
+ tone(1320,.62,now+.14,.045,'sine');tone(440,.5,now+.02,.035,'triangle');
+}
+document.addEventListener('pointerdown',()=>{if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume()},{once:true});
+
 function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
 addEventListener('resize',resize);resize();
 function reset(){
@@ -55,8 +93,9 @@ function reset(){
 function updateHud(){scoreEl.textContent=score+' / 5';healthEl.textContent='❤ '+health}
 function end(win){ended=true;titleEl.textContent=win?'Portal awakened!':'Adventure paused';textEl.textContent=win?'You gathered every crystal and found the Lost World portal. Your legend begins!':'Your hero needs to rest. Try the adventure again.';modal.style.display='block'}
 document.getElementById('again').onclick=reset;
-function moveVec(){let x=0,y=0;if(keys.ArrowLeft||keys.a||touch.left)x--;if(keys.ArrowRight||keys.d||touch.right)x++;if(keys.ArrowUp||keys.w||touch.up)y--;if(keys.ArrowDown||keys.s||touch.down)y++;let l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}}
-function castMagic(){if(ended||magicCooldown>0)return;magicCooldown=.55;for(const e of enemies){if(e.alive&&Math.hypot(e.x-player.x,e.y-player.y)<145)e.alive=false}}
+document.getElementById('musicToggle').addEventListener('click',()=>setMusic(!musicOn));
+function moveVec(){let x=0,y=0;if(keys.ArrowLeft||keys.a)x--;if(keys.ArrowRight||keys.d)x++;if(keys.ArrowUp||keys.w)y--;if(keys.ArrowDown||keys.s)y++;if(gesture&&gesture.dragging){x=gesture.dx;y=gesture.dy}let l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}}
+function castMagic(){if(ended||magicCooldown>0)return;magicCooldown=.55;magicPulse=.42;playMagicSound();for(const e of enemies){if(e.alive&&Math.hypot(e.x-player.x,e.y-player.y)<190)e.alive=false}}
 function worldDraw(){
  ctx.fillStyle='#183b3b';ctx.fillRect(0,0,world.w,world.h);
  // mossy clearings and paths
@@ -76,6 +115,8 @@ function draw(){
  // hero
  ctx.save();ctx.translate(player.x,player.y);ctx.fillStyle='#e9c78a';ctx.beginPath();ctx.arc(0,0,player.r,0,7);ctx.fill();ctx.fillStyle='#315d9a';ctx.fillRect(-12,4,24,15);ctx.fillStyle='#f4d36e';ctx.beginPath();ctx.arc(0,-5,10,Math.PI,0);ctx.fill();ctx.restore();
  ctx.restore();
+ // magic aura around the hero
+ if(magicPulse>0){ctx.save();ctx.strokeStyle='#9cf4ff';ctx.globalAlpha=Math.min(1,magicPulse*2.4);ctx.lineWidth=5;ctx.shadowBlur=24;ctx.shadowColor='#72eaff';ctx.beginPath();ctx.arc(player.x,player.y,42+(0.42-magicPulse)*250,0,Math.PI*2);ctx.stroke();ctx.restore()}
  // subtle vignette
  const grad=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.25,W/2,H/2,Math.max(W,H)*.75);grad.addColorStop(0,'#0000');grad.addColorStop(1,'#02081288');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
 }
@@ -85,11 +126,32 @@ function update(dt){
  for(const c of crystals){if(!c.got&&Math.hypot(c.x-player.x,c.y-player.y)<32){c.got=true;score++;updateHud()}}
  if(score===5&&Math.hypot(portal.x-player.x,portal.y-player.y)<65)end(true);
 }
-function frame(t){let dt=Math.min((t-last)/1000||0,.033);last=t;update(dt);draw();requestAnimationFrame(frame)}
+function frame(t){let dt=Math.min((t-last)/1000||0,.033);last=t;update(dt);magicPulse=Math.max(0,magicPulse-dt);draw();requestAnimationFrame(frame)}
 addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(e.code==='Space')castMagic()});
 addEventListener('keyup',e=>keys[e.key]=false);
-document.querySelectorAll('.ctrl').forEach(b=>{let d=b.dataset.d;b.addEventListener('pointerdown',e=>{e.preventDefault();touch[d]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>touch[d]=false))});
-document.getElementById('magic').addEventListener('pointerdown',e=>{e.preventDefault();castMagic()});
+
+// Button-free touch controls: drag to move, release/tap to cast a magic pulse.
+canvas.addEventListener('pointerdown',e=>{
+ if(e.pointerType==='mouse')return;
+ e.preventDefault();canvas.setPointerCapture(e.pointerId);
+ gesture={id:e.pointerId,startX:e.clientX,startY:e.clientY,dx:0,dy:0,dragging:false};
+ handX=e.clientX;handY=e.clientY;handVisible=true;
+ const hand=document.getElementById('hand');hand.style.display='block';hand.style.left=(handX-14)+'px';hand.style.top=(handY-28)+'px';
+});
+canvas.addEventListener('pointermove',e=>{
+ if(!gesture||gesture.id!==e.pointerId)return;
+ const dx=e.clientX-gesture.startX,dy=e.clientY-gesture.startY,dist=Math.hypot(dx,dy);
+ if(dist>12){gesture.dragging=true;const scale=Math.min(1,dist/65);gesture.dx=dx/dist*scale;gesture.dy=dy/dist*scale}
+ handX=e.clientX;handY=e.clientY;
+ const hand=document.getElementById('hand');hand.style.left=(handX-14)+'px';hand.style.top=(handY-28)+'px';
+});
+function finishTouch(e){
+ if(!gesture||gesture.id!==e.pointerId)return;
+ if(!gesture.dragging)castMagic();
+ gesture=null;handVisible=false;document.getElementById('hand').style.display='none';
+}
+canvas.addEventListener('pointerup',finishTouch);
+canvas.addEventListener('pointercancel',e=>{if(gesture&&gesture.id===e.pointerId){gesture=null;document.getElementById('hand').style.display='none'}});
 reset();requestAnimationFrame(frame);
 })();
 </script>
